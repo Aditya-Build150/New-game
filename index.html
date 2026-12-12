@@ -1,0 +1,841 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <meta name="pillowfort:mobile-ready">
+  <title>OPERATION RED VEIL — Tactical Military Campaign</title>
+  <script src="https://www.gstatic.com/pillowfort/storage/v1.js" crossorigin="anonymous"></script>
+  <script type="importmap">
+  {"imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/",
+    "@dimforge/rapier3d-compat": "https://cdn.jsdelivr.net/npm/@dimforge/rapier3d-compat@0.21.0/dist/rapier.mjs"
+  }}
+  </script>
+  <style>
+    @font-face {
+      font-family: 'ChakraPetch';
+      src: url('assets/fonts/ChakraPetch-Bold.ttf') format('truetype');
+      font-weight: 700;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: 'SpaceMono';
+      src: url('assets/fonts/SpaceMono-Regular.ttf') format('truetype');
+      font-weight: 400;
+      font-style: normal;
+      font-display: swap;
+    }
+
+    :root {
+      --red: #e0352b;
+      --red-glow: rgba(224, 53, 43, 0.55);
+      --amber: #f59e0b;
+      --green: #22c55e;
+      --panel: rgba(9, 11, 14, 0.78);
+      --panel-strong: rgba(8, 10, 13, 0.92);
+      --border: rgba(224, 53, 43, 0.38);
+      --border-dim: rgba(255, 255, 255, 0.14);
+      --text: #eef1f4;
+      --muted: #98a2b3;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+    html, body {
+      width: 100vw; height: 100dvh; overflow: hidden;
+      background: #060507; color: var(--text);
+      font-family: 'SpaceMono', monospace;
+    }
+
+    #game-canvas {
+      position: fixed; inset: 0; width: 100%; height: 100%; display: block;
+      touch-action: none;
+    }
+
+    /* Cinematic vignette & damage overlay */
+    #vignette {
+      position: fixed; inset: 0; pointer-events: none; z-index: 5;
+      background: radial-gradient(ellipse at center, rgba(0,0,0,0) 54%, rgba(18,3,4,0.58) 100%);
+    }
+    #damage-flash {
+      position: fixed; inset: 0; pointer-events: none; z-index: 6;
+      background: radial-gradient(ellipse at center, rgba(180,20,15,0) 35%, rgba(210,25,20,0.72) 100%);
+      opacity: 0; transition: opacity 0.12s ease-out;
+    }
+
+    /* Letterbox bars for cutscene */
+    .letterbox {
+      position: fixed; left: 0; right: 0; height: 0; background: #040406;
+      z-index: 20; pointer-events: none; transition: height 0.6s ease;
+    }
+    .letterbox.top { top: 0; border-bottom: 1px solid rgba(224,53,43,0.25); }
+    .letterbox.bottom { bottom: 0; border-top: 1px solid rgba(224,53,43,0.25); }
+    body.cutscene .letterbox { height: 11vh; }
+
+    /* HUD root */
+    #hud {
+      position: fixed; inset: 0; pointer-events: none; z-index: 15;
+      padding: 18px 24px;
+      display: none;
+    }
+    #hud.visible { display: block; }
+
+    /* Top Compass */
+    #compass-wrap {
+      position: absolute; top: 18px; left: 50%; transform: translateX(-50%);
+      width: 340px; max-width: 52vw;
+      background: var(--panel); border: 1px solid var(--border-dim);
+      border-top: 2px solid var(--red);
+      padding: 6px 12px; text-align: center;
+      backdrop-filter: blur(4px);
+    }
+    #compass-strip {
+      font-family: 'ChakraPetch', sans-serif; font-size: 13px; letter-spacing: 3px;
+      color: var(--text); white-space: nowrap; overflow: hidden;
+    }
+    #compass-marker {
+      font-size: 11px; color: var(--amber); margin-top: 2px; letter-spacing: 1px;
+    }
+
+    /* Top-left Objective Tracker */
+    #objective-box {
+      position: absolute; top: 18px; left: 24px; max-width: 320px;
+      background: var(--panel); border-left: 3px solid var(--red);
+      border-top: 1px solid var(--border-dim); border-right: 1px solid var(--border-dim);
+      border-bottom: 1px solid var(--border-dim);
+      padding: 10px 14px;
+    }
+    .hud-kicker {
+      font-family: 'ChakraPetch', sans-serif; font-size: 11px;
+      letter-spacing: 2.5px; color: var(--red); text-transform: uppercase;
+    }
+    #objective-title {
+      font-family: 'ChakraPetch', sans-serif; font-size: 16px;
+      color: #fff; margin-top: 3px; line-height: 1.25;
+    }
+    #objective-dist {
+      font-size: 12px; color: var(--amber); margin-top: 4px;
+    }
+
+    /* Top-right Squad Status / Pause hint */
+    #status-box {
+      position: absolute; top: 18px; right: 24px;
+      background: var(--panel); border: 1px solid var(--border-dim);
+      border-right: 3px solid var(--amber);
+      padding: 8px 14px; text-align: right;
+    }
+    #squad-status {
+      font-family: 'ChakraPetch', sans-serif; font-size: 12px; letter-spacing: 1.5px;
+      color: var(--amber);
+    }
+    #sector-readout {
+      font-size: 11px; color: var(--muted); margin-top: 2px;
+    }
+
+    /* Center Crosshair & Hitmarker & Directional Damage */
+    #crosshair {
+      position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+      width: 28px; height: 28px; transition: opacity 0.12s;
+    }
+    #crosshair .ch {
+      position: absolute; background: rgba(255, 255, 255, 0.85);
+      box-shadow: 0 0 3px rgba(0,0,0,0.85);
+    }
+    #crosshair .t { width: 2px; height: 7px; left: 13px; top: 0; }
+    #crosshair .b { width: 2px; height: 7px; left: 13px; bottom: 0; }
+    #crosshair .l { width: 7px; height: 2px; top: 13px; left: 0; }
+    #crosshair .r { width: 7px; height: 2px; top: 13px; right: 0; }
+    #crosshair .dot { width: 2px; height: 2px; top: 13px; left: 13px; background: var(--amber); }
+
+    #hitmarker {
+      position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%) rotate(45deg);
+      width: 20px; height: 20px; opacity: 0; transition: opacity 0.08s;
+    }
+    #hitmarker::before, #hitmarker::after {
+      content: ''; position: absolute; background: #ff473e;
+      box-shadow: 0 0 6px #ff473e;
+    }
+    #hitmarker::before { width: 20px; height: 2px; top: 9px; left: 0; }
+    #hitmarker::after { width: 2px; height: 20px; left: 9px; top: 0; }
+
+    #damage-arc {
+      position: absolute; top: 50%; left: 50%;
+      width: 140px; height: 140px; margin: -70px 0 0 -70px;
+      border-radius: 50%; pointer-events: none; opacity: 0;
+      transition: opacity 0.2s;
+    }
+    #damage-arc::before {
+      content: ''; position: absolute; top: -6px; left: 50%; transform: translateX(-50%);
+      width: 0; height: 0;
+      border-left: 12px solid transparent; border-right: 12px solid transparent;
+      border-bottom: 18px solid #ef4444;
+      filter: drop-shadow(0 0 8px rgba(239,68,68,0.9));
+    }
+
+    /* Interact Prompt */
+    #interact-prompt {
+      position: absolute; top: 61%; left: 50%; transform: translateX(-50%);
+      background: var(--panel-strong); border: 1px solid var(--amber);
+      padding: 8px 18px; font-family: 'ChakraPetch', sans-serif;
+      font-size: 14px; letter-spacing: 1.5px; color: #fff;
+      display: none; text-transform: uppercase;
+      box-shadow: 0 4px 18px rgba(0,0,0,0.65);
+    }
+    #interact-prompt .key {
+      display: inline-block; padding: 1px 7px; margin-right: 8px;
+      background: var(--amber); color: #090b0e; font-weight: 700;
+    }
+
+    /* Cinematic Objective Completion Banner */
+    #obj-banner {
+      position: absolute; top: 22%; left: 50%; transform: translateX(-50%);
+      background: linear-gradient(90deg, rgba(10,12,15,0) 0%, rgba(12,14,18,0.9) 20%, rgba(12,14,18,0.9) 80%, rgba(10,12,15,0) 100%);
+      border-top: 1px solid var(--amber); border-bottom: 1px solid var(--amber);
+      padding: 12px 48px; text-align: center;
+      opacity: 0; transition: opacity 0.4s ease; pointer-events: none;
+    }
+    #obj-banner.show { opacity: 1; }
+    #obj-banner-kicker {
+      font-family: 'ChakraPetch', sans-serif; font-size: 12px;
+      letter-spacing: 3px; color: var(--amber);
+    }
+    #obj-banner-text {
+      font-family: 'ChakraPetch', sans-serif; font-size: 22px;
+      letter-spacing: 2px; color: #fff; margin-top: 2px;
+    }
+
+    /* Bottom-left Health & Stance */
+    #vitals-box {
+      position: absolute; bottom: 20px; left: 24px;
+      background: var(--panel); border: 1px solid var(--border-dim);
+      border-left: 3px solid var(--red);
+      padding: 10px 16px; min-width: 220px;
+    }
+    .vitals-row {
+      display: flex; justify-content: space-between; align-items: baseline; gap: 12px;
+    }
+    #health-val {
+      font-family: 'ChakraPetch', sans-serif; font-size: 26px; color: #fff;
+    }
+    #stance-label {
+      font-size: 11px; color: var(--muted); letter-spacing: 1.5px; text-transform: uppercase;
+    }
+    #health-bar-bg {
+      width: 100%; height: 5px; background: rgba(255,255,255,0.12); margin-top: 6px;
+    }
+    #health-bar-fill {
+      width: 100%; height: 100%; background: var(--green);
+      transition: width 0.15s, background 0.2s;
+    }
+    #gear-row {
+      display: flex; gap: 14px; margin-top: 8px; font-size: 11px; color: var(--muted);
+    }
+    #gear-row span.on { color: var(--amber); }
+
+    /* Bottom-right Weapon & Ammo */
+    #weapon-box {
+      position: absolute; bottom: 20px; right: 24px;
+      background: var(--panel); border: 1px solid var(--border-dim);
+      border-right: 3px solid var(--red);
+      padding: 10px 16px; text-align: right; min-width: 230px;
+    }
+    #weapon-name {
+      font-family: 'ChakraPetch', sans-serif; font-size: 12px;
+      letter-spacing: 2px; color: var(--muted);
+    }
+    #ammo-readout {
+      font-family: 'ChakraPetch', sans-serif; font-size: 30px; line-height: 1.05;
+      color: #fff; margin-top: 2px;
+    }
+    #ammo-reserve {
+      font-size: 16px; color: var(--muted);
+    }
+    #controls-strip {
+      font-size: 10px; color: var(--muted); margin-top: 6px; letter-spacing: 0.5px;
+    }
+
+    /* Radio Dialogue Subtitle Bar (used in both cutscene and gameplay) */
+    #radio-bar {
+      position: fixed; bottom: 124px; left: 50%; transform: translateX(-50%);
+      width: 520px; max-width: 86vw;
+      background: rgba(8, 10, 14, 0.92);
+      border-left: 3px solid var(--amber); border-right: 1px solid var(--border-dim);
+      border-top: 1px solid var(--border-dim); border-bottom: 1px solid var(--border-dim);
+      padding: 11px 16px; z-index: 25; pointer-events: none;
+      opacity: 0; transition: opacity 0.25s ease;
+    }
+    #radio-bar.show { opacity: 1; }
+    #radio-speaker {
+      font-family: 'ChakraPetch', sans-serif; font-size: 12px;
+      letter-spacing: 2.5px; color: var(--amber); text-transform: uppercase;
+      display: flex; align-items: center; gap: 8px;
+    }
+    #radio-speaker::before {
+      content: ''; display: inline-block; width: 7px; height: 7px;
+      background: var(--red); border-radius: 50%;
+      box-shadow: 0 0 8px var(--red);
+    }
+    #radio-text {
+      font-size: 15px; line-height: 1.45; color: #f3f5f8; margin-top: 4px;
+    }
+
+    /* Skip Cutscene Button */
+    #skip-cutscene-btn {
+      position: fixed; bottom: 3.2vh; right: 28px; z-index: 30;
+      display: none; pointer-events: auto;
+      background: rgba(15, 17, 22, 0.85); color: #fff;
+      border: 1px solid var(--amber); padding: 9px 18px;
+      font-family: 'ChakraPetch', sans-serif; font-size: 13px;
+      letter-spacing: 2px; cursor: pointer; text-transform: uppercase;
+    }
+    #skip-cutscene-btn:hover { background: var(--amber); color: #090b0e; }
+    body.cutscene #skip-cutscene-btn { display: block; }
+
+    /* Pointer lock resume strip */
+    #click-to-lock {
+      position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
+      z-index: 22; background: var(--panel-strong); border: 1px solid var(--red);
+      padding: 12px 24px; font-family: 'ChakraPetch', sans-serif;
+      font-size: 14px; letter-spacing: 2px; color: #fff;
+      cursor: pointer; display: none; pointer-events: auto;
+    }
+
+    /* Fullscreen Overlays (Title, Pause, Settings, Terminal, Victory/KIA) */
+    .overlay {
+      position: fixed; inset: 0; z-index: 40;
+      display: none; align-items: center; justify-content: center;
+      background: linear-gradient(120deg, rgba(6,5,7,0.84) 0%, rgba(14,7,9,0.58) 55%, rgba(6,5,7,0.78) 100%);
+      padding: 24px;
+    }
+    .overlay.visible { display: flex; }
+
+    /* Title Screen — Diegetic Military Briefing Layout (Left-aligned over live 3D scene) */
+    #title-overlay {
+      justify-content: flex-start; padding-left: 7vw;
+      background: linear-gradient(90deg, rgba(6,6,8,0.88) 0%, rgba(10,6,8,0.52) 52%, rgba(6,5,7,0.18) 100%);
+    }
+    .title-panel {
+      max-width: 560px;
+      border-left: 4px solid var(--red);
+      padding-left: 26px;
+    }
+    .op-code {
+      font-family: 'SpaceMono', monospace; font-size: 12px;
+      letter-spacing: 3.5px; color: var(--amber); text-transform: uppercase;
+    }
+    .game-title {
+      font-family: 'ChakraPetch', sans-serif; font-size: clamp(38px, 6vw, 64px);
+      line-height: 0.96; letter-spacing: 3px; color: #fff;
+      margin-top: 10px; text-shadow: 0 4px 24px rgba(224,53,43,0.45);
+    }
+    .game-title span { color: var(--red); }
+    .tagline {
+      font-family: 'ChakraPetch', sans-serif; font-size: 15px;
+      letter-spacing: 2.5px; color: #d5dae2; margin-top: 14px;
+    }
+    .brief-meta {
+      font-size: 12px; color: var(--muted); line-height: 1.65;
+      margin-top: 18px; max-width: 460px;
+    }
+    .btn-row {
+      display: flex; flex-wrap: wrap; gap: 12px; margin-top: 26px;
+    }
+    .tac-btn {
+      font-family: 'ChakraPetch', sans-serif; font-size: 15px;
+      letter-spacing: 2px; text-transform: uppercase;
+      padding: 13px 26px; cursor: pointer;
+      border: 1px solid var(--red); background: var(--red); color: #fff;
+      transition: transform 0.1s, background 0.15s, border-color 0.15s;
+    }
+    .tac-btn:hover { background: #f24236; transform: translateY(-1px); }
+    .tac-btn.secondary {
+      background: rgba(14, 16, 20, 0.8); border-color: var(--border-dim); color: #e2e8f0;
+    }
+    .tac-btn.secondary:hover { border-color: var(--amber); color: var(--amber); }
+
+    /* Modal Panels (Pause, Settings, Terminal, End Screen) */
+    .modal-box {
+      width: 480px; max-width: 94vw;
+      background: var(--panel-strong);
+      border: 1px solid var(--border); border-top: 3px solid var(--red);
+      padding: 26px 28px;
+      box-shadow: 0 20px 60px rgba(0,0,0,0.82);
+    }
+    .modal-title {
+      font-family: 'ChakraPetch', sans-serif; font-size: 24px;
+      letter-spacing: 2.5px; color: #fff; text-transform: uppercase;
+    }
+    .modal-sub {
+      font-size: 12px; color: var(--muted); margin-top: 4px;
+    }
+    .setting-row {
+      margin-top: 18px;
+    }
+    .setting-row label {
+      display: flex; justify-content: space-between; font-size: 13px; color: #dbe2ea;
+      margin-bottom: 6px;
+    }
+    .setting-row input[type="range"] {
+      width: 100%; accent-color: var(--red); cursor: pointer;
+    }
+
+    /* Terminal Override Decrypt Puzzle */
+    #terminal-box {
+      border-color: rgba(34, 197, 94, 0.45);
+      border-top-color: var(--amber);
+    }
+    .term-screen {
+      background: #040806; border: 1px solid rgba(34,197,94,0.35);
+      padding: 14px; margin-top: 14px; font-family: 'SpaceMono', monospace;
+    }
+    .term-target {
+      font-size: 13px; color: var(--amber); letter-spacing: 2px;
+    }
+    .term-code {
+      font-family: 'ChakraPetch', sans-serif; font-size: 28px;
+      letter-spacing: 10px; color: var(--green); margin-top: 6px;
+    }
+    .term-input-display {
+      font-family: 'ChakraPetch', sans-serif; font-size: 24px;
+      letter-spacing: 10px; color: #fff; margin-top: 10px;
+      padding: 8px 10px; background: rgba(255,255,255,0.05);
+      border: 1px solid var(--border-dim); min-height: 44px;
+    }
+    .keypad {
+      display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 14px;
+    }
+    .key-btn {
+      font-family: 'ChakraPetch', sans-serif; font-size: 18px;
+      padding: 11px 0; background: #12171d; color: #eef2f6;
+      border: 1px solid var(--border-dim); cursor: pointer;
+    }
+    .key-btn:hover { border-color: var(--amber); color: var(--amber); }
+    .term-status {
+      font-size: 12px; color: var(--muted); margin-top: 10px; min-height: 18px;
+    }
+
+    /* Mission End Stats */
+    .stats-grid {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 18px;
+    }
+    .stat-card {
+      background: rgba(255,255,255,0.04); border: 1px solid var(--border-dim);
+      padding: 10px 12px;
+    }
+    .stat-label { font-size: 11px; color: var(--muted); text-transform: uppercase; }
+    .stat-val { font-family: 'ChakraPetch', sans-serif; font-size: 22px; color: #fff; margin-top: 2px; }
+
+    /* Top-right HUD quick buttons (Touch Toggle & Pause) */
+    #hud-quick-btns {
+      display: flex; justify-content: flex-end; gap: 6px; margin-top: 6px;
+      pointer-events: auto;
+    }
+    .hud-mini-btn {
+      font-family: 'ChakraPetch', sans-serif; font-size: 11px; letter-spacing: 1.5px;
+      padding: 4px 10px; background: rgba(14, 17, 22, 0.85); color: var(--muted);
+      border: 1px solid var(--border-dim); cursor: pointer; text-transform: uppercase;
+      min-height: 28px; touch-action: manipulation;
+    }
+    .hud-mini-btn:hover, .hud-mini-btn.active {
+      border-color: var(--amber); color: var(--amber);
+    }
+
+    /* Make interact prompt tappable on touch devices */
+    #interact-prompt {
+      pointer-events: auto; cursor: pointer; touch-action: manipulation;
+    }
+
+    /* Touch Camera Look Zone (covers open screen behind HUD & touch buttons) */
+    #touch-look-zone {
+      position: fixed; inset: 0; z-index: 14;
+      display: none; pointer-events: auto; touch-action: none;
+      background: transparent;
+    }
+    #touch-look-zone.visible { display: block; }
+
+    /* Touch Controls Overlay (only visible during active gameplay when touch enabled) */
+    #touch-controls {
+      position: fixed; inset: 0; z-index: 16;
+      pointer-events: none; display: none;
+    }
+    #touch-controls.visible { display: block; }
+
+    /* Bottom-left Virtual Movement Joystick */
+    #touch-joystick {
+      position: absolute;
+      left: max(22px, env(safe-area-inset-left, 22px));
+      bottom: max(20px, env(safe-area-inset-bottom, 20px));
+      width: 132px; height: 132px; border-radius: 50%;
+      background: radial-gradient(circle, rgba(16, 20, 26, 0.42) 0%, rgba(8, 10, 14, 0.68) 100%);
+      border: 1.5px solid rgba(255, 255, 255, 0.24);
+      box-shadow: 0 0 0 1px rgba(224, 53, 43, 0.22), inset 0 0 18px rgba(0, 0, 0, 0.55);
+      pointer-events: auto; touch-action: none;
+      backdrop-filter: blur(3px);
+    }
+    #touch-joystick::before, #touch-joystick::after {
+      content: ''; position: absolute; background: rgba(255, 255, 255, 0.14);
+      pointer-events: none;
+    }
+    #touch-joystick::before { width: 1px; height: 70%; left: 50%; top: 15%; }
+    #touch-joystick::after { height: 1px; width: 70%; top: 50%; left: 15%; }
+    #touch-joystick.active {
+      border-color: rgba(224, 53, 43, 0.72);
+      box-shadow: 0 0 18px rgba(224, 53, 43, 0.28), inset 0 0 18px rgba(0, 0, 0, 0.55);
+    }
+    #touch-joystick-knob {
+      position: absolute; left: 50%; top: 50%;
+      width: 54px; height: 54px; border-radius: 50%;
+      transform: translate(-50%, -50%);
+      background: radial-gradient(circle at 35% 35%, rgba(66, 74, 86, 0.92), rgba(20, 24, 30, 0.94));
+      border: 2px solid rgba(245, 158, 11, 0.78);
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.65);
+      pointer-events: none;
+    }
+    #touch-joystick.active #touch-joystick-knob {
+      border-color: var(--red);
+      box-shadow: 0 0 14px rgba(224, 53, 43, 0.65);
+    }
+    #touch-joystick-label {
+      position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%);
+      font-family: 'ChakraPetch', sans-serif; font-size: 9px; letter-spacing: 2px;
+      color: rgba(255, 255, 255, 0.36); pointer-events: none;
+    }
+
+    /* Bottom-right Combat Buttons (Reload/Ammo + Fire + Aim) */
+    #touch-actions {
+      position: absolute;
+      right: max(22px, env(safe-area-inset-right, 22px));
+      bottom: max(20px, env(safe-area-inset-bottom, 20px));
+      display: flex; align-items: flex-end; gap: 14px;
+      pointer-events: none;
+    }
+    .touch-side-col {
+      display: flex; flex-direction: column; align-items: center; gap: 10px;
+      pointer-events: none;
+    }
+    .touch-btn {
+      border-radius: 50%; cursor: pointer;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      pointer-events: auto; touch-action: none;
+      font-family: 'ChakraPetch', sans-serif; color: #fff;
+      transition: transform 0.08s ease, background 0.12s ease, border-color 0.12s ease;
+      backdrop-filter: blur(4px);
+    }
+    #btn-touch-fire {
+      width: 88px; height: 88px;
+      background: radial-gradient(circle, rgba(224, 53, 43, 0.42) 0%, rgba(110, 18, 16, 0.74) 100%);
+      border: 2px solid rgba(255, 90, 78, 0.85);
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.6), inset 0 0 14px rgba(224, 53, 43, 0.35);
+      gap: 2px;
+    }
+    #btn-touch-fire.pressed {
+      transform: scale(0.93);
+      background: radial-gradient(circle, rgba(242, 66, 54, 0.85) 0%, rgba(165, 24, 20, 0.92) 100%);
+      box-shadow: 0 0 22px rgba(224, 53, 43, 0.85);
+    }
+    #btn-touch-fire svg { width: 28px; height: 28px; pointer-events: none; }
+    #btn-touch-fire span { font-size: 12px; letter-spacing: 2px; pointer-events: none; }
+
+    #btn-touch-reload {
+      width: 76px; height: 76px;
+      background: radial-gradient(circle, rgba(22, 27, 34, 0.76) 0%, rgba(10, 13, 18, 0.88) 100%);
+      border: 2px solid rgba(245, 158, 11, 0.72);
+      box-shadow: 0 5px 16px rgba(0, 0, 0, 0.58);
+      gap: 1px;
+    }
+    #btn-touch-reload.pressed {
+      transform: scale(0.93);
+      border-color: #fff;
+    }
+    #btn-touch-reload.low-ammo {
+      border-color: var(--red);
+      box-shadow: 0 0 16px rgba(224, 53, 43, 0.65);
+    }
+    #btn-touch-reload.reloading {
+      border-color: var(--amber);
+      background: radial-gradient(circle, rgba(245, 158, 11, 0.32) 0%, rgba(12, 14, 18, 0.92) 100%);
+    }
+    #touch-reload-ammo {
+      font-family: 'ChakraPetch', sans-serif; font-size: 16px; line-height: 1.1;
+      color: #fff; pointer-events: none;
+    }
+    #touch-reload-label {
+      font-family: 'SpaceMono', monospace; font-size: 9px; letter-spacing: 1px;
+      color: var(--amber); pointer-events: none;
+    }
+    #btn-touch-reload.low-ammo #touch-reload-label { color: #ff6b61; }
+
+    #btn-touch-aim {
+      width: 48px; height: 48px;
+      background: rgba(12, 15, 20, 0.78);
+      border: 1.5px solid rgba(255, 255, 255, 0.28);
+      font-size: 11px; letter-spacing: 1.5px; color: #dbe2ea;
+    }
+    #btn-touch-aim.active {
+      border-color: var(--amber); color: var(--amber);
+      background: rgba(245, 158, 11, 0.22);
+      box-shadow: 0 0 12px rgba(245, 158, 11, 0.45);
+    }
+
+    /* Touch-mode HUD reflow: keep bottom-left & bottom-right thumb zones 100% clear */
+    body.touch-controls-on #click-to-lock { display: none !important; }
+    body.touch-controls-on #weapon-box { display: none; }
+    body.touch-controls-on #vitals-box {
+      left: 50%; bottom: max(14px, env(safe-area-inset-bottom, 14px));
+      transform: translateX(-50%);
+      min-width: 176px; padding: 6px 12px;
+      border-left: 1px solid var(--border-dim);
+      border-bottom: 2px solid var(--red);
+    }
+    body.touch-controls-on #health-val { font-size: 20px; }
+    body.touch-controls-on #gear-row { display: none; }
+    body.touch-controls-on #radio-bar { bottom: 86px; }
+
+    /* Compact landscape phone HUD sizing (e.g. 844x390) */
+    @media (max-width: 920px), (max-height: 520px) {
+      #hud { padding: 10px 14px; }
+      #objective-box {
+        top: 10px; left: max(14px, env(safe-area-inset-left, 14px));
+        max-width: 225px; padding: 6px 10px;
+      }
+      .hud-kicker { font-size: 9px; letter-spacing: 1.8px; }
+      #objective-title { font-size: 13px; margin-top: 2px; }
+      #objective-dist { font-size: 10px; margin-top: 2px; }
+      #compass-wrap {
+        top: 10px; width: 220px; padding: 4px 8px;
+      }
+      #compass-strip { font-size: 11px; letter-spacing: 2px; }
+      #compass-marker { font-size: 9px; }
+      #status-box {
+        top: 10px; right: max(14px, env(safe-area-inset-right, 14px));
+        padding: 5px 10px;
+      }
+      #squad-status { font-size: 10px; letter-spacing: 1px; }
+      #sector-readout { display: none; }
+      #hud-quick-btns { margin-top: 4px; }
+      .hud-mini-btn { font-size: 10px; padding: 3px 8px; min-height: 26px; }
+      #touch-joystick { width: 118px; height: 118px; }
+      #touch-joystick-knob { width: 48px; height: 48px; }
+      #btn-touch-fire { width: 78px; height: 78px; }
+      #btn-touch-reload { width: 68px; height: 68px; }
+      #touch-reload-ammo { font-size: 14px; }
+      #btn-touch-aim { width: 44px; height: 44px; font-size: 10px; }
+      body.touch-controls-on #radio-bar {
+        bottom: 72px; padding: 7px 12px; width: 420px; max-width: 72vw;
+      }
+      #radio-text { font-size: 13px; }
+      #skip-cutscene-btn { min-height: 44px; padding: 10px 18px; }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="game-canvas"></canvas>
+  <div id="vignette"></div>
+  <div id="damage-flash"></div>
+  <div class="letterbox top"></div>
+  <div class="letterbox bottom"></div>
+
+  <!-- Touch Camera Look Zone (active only in touch gameplay) -->
+  <div id="touch-look-zone"></div>
+
+  <!-- Live HUD -->
+  <div id="hud">
+    <div id="compass-wrap">
+      <div id="compass-strip">NW · · N · · NE</div>
+      <div id="compass-marker">OBJ 000° — 45m</div>
+    </div>
+
+    <div id="objective-box">
+      <div class="hud-kicker">MISSION 01 // THE RED ZONE</div>
+      <div id="objective-title">Enter the abandoned facility</div>
+      <div id="objective-dist">DISTANCE: 24 m</div>
+    </div>
+
+    <div id="status-box">
+      <div id="squad-status">RECON-2: SGT. HOLLOWAY [ONLINE]</div>
+      <div id="sector-readout">KESTREL SECTOR 09 · ESC: PAUSE</div>
+      <div id="hud-quick-btns">
+        <button id="btn-touch-toggle" class="hud-mini-btn" type="button">TOUCH: OFF</button>
+        <button id="btn-hud-pause" class="hud-mini-btn" type="button">PAUSE</button>
+      </div>
+    </div>
+
+    <div id="crosshair">
+      <div class="ch t"></div><div class="ch b"></div>
+      <div class="ch l"></div><div class="ch r"></div>
+      <div class="ch dot"></div>
+    </div>
+    <div id="hitmarker"></div>
+    <div id="damage-arc"></div>
+
+    <div id="interact-prompt"><span id="interact-key" class="key">F</span><span id="interact-label">INTERACT</span></div>
+
+    <div id="obj-banner">
+      <div id="obj-banner-kicker">OBJECTIVE COMPLETED</div>
+      <div id="obj-banner-text">PERIMETER BREACHED</div>
+    </div>
+
+    <div id="vitals-box">
+      <div class="vitals-row">
+        <div id="health-val">100</div>
+        <div id="stance-label">STANDING</div>
+      </div>
+      <div id="health-bar-bg"><div id="health-bar-fill"></div></div>
+      <div id="gear-row">
+        <span id="torch-ind" class="on">[L] TORCH: ON</span>
+        <span id="flare-ind">[G] FLARES: 3</span>
+      </div>
+    </div>
+
+    <div id="weapon-box">
+      <div id="weapon-name">VX-47 NIGHTHAWK · 5.56 TACTICAL</div>
+      <div id="ammo-readout"><span id="ammo-mag">30</span> <span id="ammo-reserve">/ 150</span></div>
+      <div id="controls-strip">WASD MOVE · Q/E LEAN · RMB AIM · R RELOAD · F INTERACT</div>
+    </div>
+  </div>
+
+  <!-- On-Screen Touch Controls (Joystick + Fire + Reload/Ammo + Aim) -->
+  <div id="touch-controls">
+    <div id="touch-joystick" aria-label="Movement Joystick">
+      <div id="touch-joystick-knob"></div>
+      <div id="touch-joystick-label">MOVE</div>
+    </div>
+    <div id="touch-actions">
+      <div class="touch-side-col">
+        <button id="btn-touch-aim" class="touch-btn" type="button" aria-label="Aim">AIM</button>
+        <button id="btn-touch-reload" class="touch-btn" type="button" aria-label="Reload Weapon">
+          <span id="touch-reload-ammo">30/150</span>
+          <span id="touch-reload-label">RELOAD</span>
+        </button>
+      </div>
+      <button id="btn-touch-fire" class="touch-btn" type="button" aria-label="Fire Weapon">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <circle cx="12" cy="12" r="7" />
+          <line x1="12" y1="2" x2="12" y2="6" />
+          <line x1="12" y1="18" x2="12" y2="22" />
+          <line x1="2" y1="12" x2="6" y2="12" />
+          <line x1="18" y1="12" x2="22" y2="12" />
+          <circle cx="12" cy="12" r="1.5" fill="currentColor" />
+        </svg>
+        <span>FIRE</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- Radio Subtitle Bar -->
+  <div id="radio-bar">
+    <div id="radio-speaker">OVERWATCH // COMMANDER VANCE</div>
+    <div id="radio-text"></div>
+  </div>
+
+  <button id="skip-cutscene-btn" type="button">SKIP CUTSCENE [SPACE]</button>
+  <button id="click-to-lock" type="button">CLICK TO ENGAGE TACTICAL VIEW</button>
+
+  <!-- Title Screen -->
+  <div id="title-overlay" class="overlay visible">
+    <div class="title-panel">
+      <div class="op-code">CLASSIFIED BRIEFING // KESTREL INDUSTRIAL SECTOR 09</div>
+      <h1 class="game-title">OPERATION<br><span>RED VEIL</span></h1>
+      <div class="tagline">THE MISSION BEGINS WHERE COMMUNICATION ENDS.</div>
+      <p class="brief-meta">
+        Night-recon insertion under blood-red overcast. Locate the missing vanguard squad, restore facility power, decrypt the control room override terminal, and extract via helipad.
+      </p>
+      <div class="btn-row">
+        <button id="btn-deploy" class="tac-btn" type="button">START MISSION 01</button>
+        <button id="btn-title-settings" class="tac-btn secondary" type="button">SETTINGS</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Pause Menu -->
+  <div id="pause-overlay" class="overlay">
+    <div class="modal-box">
+      <div class="hud-kicker">OPERATION PAUSED</div>
+      <div class="modal-title">TACTICAL MENU</div>
+      <div class="modal-sub">WASD Move · Shift Sprint · C/Ctrl Crouch · Space Jump · Q/E Lean · LMB Fire · RMB Aim · R Reload · F Interact · G Flare · L Torch</div>
+      <div class="btn-row" style="flex-direction:column;">
+        <button id="btn-resume" class="tac-btn" type="button">RESUME OPERATION</button>
+        <button id="btn-pause-settings" class="tac-btn secondary" type="button">SETTINGS</button>
+        <button id="btn-restart-pause" class="tac-btn secondary" type="button">RESTART MISSION</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Settings Menu -->
+  <div id="settings-overlay" class="overlay">
+    <div class="modal-box">
+      <div class="hud-kicker">FIELD CONFIGURATION</div>
+      <div class="modal-title">SETTINGS</div>
+      <div class="setting-row">
+        <label for="set-sens"><span>Mouse Sensitivity</span><span id="val-sens">1.0</span></label>
+        <input id="set-sens" type="range" min="0.3" max="2.5" step="0.1" value="1.0">
+      </div>
+      <div class="setting-row">
+        <label for="set-vol"><span>Master Audio Volume</span><span id="val-vol">80%</span></label>
+        <input id="set-vol" type="range" min="0" max="100" step="5" value="80">
+      </div>
+      <div class="setting-row">
+        <label for="set-torch"><span>Torch Beam Intensity</span><span id="val-torch">100%</span></label>
+        <input id="set-torch" type="range" min="40" max="160" step="10" value="100">
+      </div>
+      <div class="btn-row">
+        <button id="btn-settings-close" class="tac-btn" type="button">APPLY &amp; BACK</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Terminal Decrypt Puzzle -->
+  <div id="terminal-overlay" class="overlay">
+    <div id="terminal-box" class="modal-box">
+      <div class="hud-kicker" style="color:var(--amber);">KESTREL SECURITY OVERRIDE // NODE 04</div>
+      <div class="modal-title">KEYCODE DECRYPT</div>
+      <div class="modal-sub">Enter the 4-character hex override sequence shown below to unlock the classified dossier.</div>
+      <div class="term-screen">
+        <div class="term-target">TARGET OVERRIDE SEQUENCE:</div>
+        <div id="term-target-code" class="term-code">A7F3</div>
+        <div id="term-input-code" class="term-input-display">_ _ _ _</div>
+        <div id="term-status" class="term-status">AWAITING INPUT...</div>
+      </div>
+      <div id="term-keypad" class="keypad"></div>
+      <div class="btn-row" style="margin-top:16px;">
+        <button id="btn-term-clear" class="tac-btn secondary" type="button">CLEAR</button>
+        <button id="btn-term-cancel" class="tac-btn secondary" type="button">ABORT</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Mission Complete / KIA Overlay -->
+  <div id="end-overlay" class="overlay">
+    <div class="modal-box">
+      <div id="end-kicker" class="hud-kicker">OPERATION COMPLETE</div>
+      <div id="end-title" class="modal-title">MISSION ACCOMPLISHED</div>
+      <div id="end-sub" class="modal-sub">Extraction bird cleared Sector 09 airspace. Classified dossier transmitted to Overwatch.</div>
+      <div class="stats-grid">
+        <div class="stat-card">
+          <div class="stat-label">Operation Time</div>
+          <div id="stat-time" class="stat-val">00:00</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Hostiles Neutralised</div>
+          <div id="stat-kills" class="stat-val">0</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Objectives</div>
+          <div id="stat-obj" class="stat-val">6 / 6</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Accuracy</div>
+          <div id="stat-acc" class="stat-val">0%</div>
+        </div>
+      </div>
+      <div class="btn-row">
+        <button id="btn-restart-end" class="tac-btn" type="button">REDEPLOY MISSION</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="dist/bundle.js"></script>
+</body>
+</html>
